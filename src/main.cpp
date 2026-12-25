@@ -112,3 +112,299 @@ static std::vector<MenuOption> g_options = {
     {"cfg_dim", "config", {"Fondo Oscuro Menu", "Dark Dim Behind", "Fundo Escuro", "Fond Sombre"}, false, true},
     {"cfg_compact", "config", {"Texto Compacto", "Compact Text", "Texto Compacto", "Texte Compact"}, false, false},
     {"cfg_borders", "config", {"Bordes Neon Menu", "Neon Borders", "Bordas Neon", "Bordures Neon"}, false, true},
+class BMenuModal : public CCLayerColor {
+protected:
+    std::string m_tab = "universal";
+    std::string m_query = "";
+    CCLayerColor* m_winBg = nullptr;
+    CCLayerColor* m_sideBg = nullptr;
+    CCLayerColor* m_headBg = nullptr;
+    CCLayerColor* m_bTop = nullptr;
+    CCLayerColor* m_bBot = nullptr;
+    CCLayerColor* m_bLeft = nullptr;
+    CCLayerColor* m_bRight = nullptr;
+    CCNode* m_optNode = nullptr;
+    CCNode* m_tabNode = nullptr;
+    TextInput* m_search = nullptr;
+    CCLabelBMFont* m_status = nullptr;
+    float m_scrollY = 0.f;
+    float m_maxScroll = 0.f;
+    float m_lastY = 0.f;
+
+    bool init() override {
+        if (!CCLayerColor::initWithColor(getOpt("cfg_dim") ? ccColor4B{0, 0, 0, 165} : ccColor4B{0, 0, 0, 45})) return false;
+        this->setTouchEnabled(true);
+        this->setTouchMode(kCCTouchesOneByOne);
+        CCDirector::sharedDirector()->getTouchDispatcher()->addTargetedDelegate(this, -600, true);
+
+        auto ws = CCDirector::sharedDirector()->getWinSize();
+        float w = std::min(450.f, ws.width - 30.f);
+        float h = std::min(270.f, ws.height - 24.f);
+        float x = (ws.width - w) / 2.f;
+        float y = (ws.height - h) / 2.f;
+        float sideW = 124.f;
+
+        ccColor3B pri = g_priColors[g_priIdx];
+        ccColor3B sec = g_secColors[g_secIdx];
+
+        m_winBg = CCLayerColor::create({pri.r, pri.g, pri.b, 242}, w, h);
+        m_winBg->setPosition({x, y});
+        this->addChild(m_winBg, 1);
+
+        m_sideBg = CCLayerColor::create({(GLubyte)std::max(0, pri.r - 8), (GLubyte)std::max(0, pri.g - 10), (GLubyte)std::max(0, pri.b - 14), 250}, sideW, h - 32.f);
+        m_sideBg->setPosition({x, y});
+        this->addChild(m_sideBg, 2);
+
+        m_headBg = CCLayerColor::create({(GLubyte)std::max(0, pri.r - 10), (GLubyte)std::max(0, pri.g - 12), (GLubyte)std::max(0, pri.b - 16), 255}, w, 32.f);
+        m_headBg->setPosition({x, y + h - 32.f});
+        this->addChild(m_headBg, 3);
+
+        m_bTop = CCLayerColor::create({sec.r, sec.g, sec.b, 255}, w, 2.f);
+        m_bTop->setPosition({x, y + h});
+        this->addChild(m_bTop, 10);
+
+        m_bBot = CCLayerColor::create({sec.r, sec.g, sec.b, 255}, w, 2.f);
+        m_bBot->setPosition({x, y - 2.f});
+        this->addChild(m_bBot, 10);
+
+        m_bLeft = CCLayerColor::create({sec.r, sec.g, sec.b, 255}, 2.f, h + 4.f);
+        m_bLeft->setPosition({x - 2.f, y - 2.f});
+        this->addChild(m_bLeft, 10);
+
+        m_bRight = CCLayerColor::create({sec.r, sec.g, sec.b, 255}, 2.f, h + 4.f);
+        m_bRight->setPosition({x + w, y - 2.f});
+        this->addChild(m_bRight, 10);
+
+        auto title = CCLabelBMFont::create("B menu", "bigFont.fnt");
+        title->setScale(0.55f);
+        title->setAnchorPoint({0.f, 0.5f});
+        title->setPosition({x + 12.f, y + h - 16.f});
+        this->addChild(title, 11);
+
+        m_status = CCLabelBMFont::create("", "chatFont.fnt");
+        m_status->setScale(0.58f);
+        m_status->setAnchorPoint({1.f, 0.5f});
+        m_status->setPosition({x + w - 38.f, y + h - 16.f});
+        this->addChild(m_status, 11);
+
+        auto cMenu = CCMenu::create();
+        cMenu->setPosition({0.f, 0.f});
+        cMenu->setTouchPriority(-605);
+        this->addChild(cMenu, 12);
+
+        auto cBox = CCLayerColor::create({40, 50, 65, 230}, 22.f, 22.f);
+        cBox->ignoreAnchorPointForPosition(false);
+        cBox->setAnchorPoint({0.5f, 0.5f});
+        auto cLbl = CCLabelBMFont::create("X", "bigFont.fnt");
+        cLbl->setScale(0.48f);
+        cLbl->setPosition({11.f, 11.f});
+        cBox->addChild(cLbl);
+
+        auto cBtn = CCMenuItemSpriteExtra::create(cBox, this, menu_selector(BMenuModal::onClose));
+        cBtn->setPosition({x + w - 16.f, y + h - 16.f});
+        cMenu->addChild(cBtn);
+
+        m_tabNode = CCNode::create();
+        m_tabNode->setPosition({x, y});
+        this->addChild(m_tabNode, 5);
+
+        m_search = TextInput::create(sideW - 14.f, "Buscar...", "chatFont.fnt");
+        m_search->setPosition({x + sideW / 2.f, y + 18.f});
+        m_search->setScale(0.85f);
+        m_search->setCallback([this](const std::string& t) {
+            m_query = t;
+            m_scrollY = 0.f;
+            this->buildOptions();
+        });
+        this->addChild(m_search, 12);
+
+        float cw = w - sideW - 8.f;
+        float ch = h - 40.f;
+        auto stencil = CCLayerColor::create({255, 255, 255, 255}, cw, ch);
+        auto clip = CCClippingNode::create(stencil);
+        clip->setPosition({x + sideW + 4.f, y + 4.f});
+        this->addChild(clip, 5);
+
+        m_optNode = CCNode::create();
+        m_optNode->setContentSize({cw, ch});
+        clip->addChild(m_optNode);
+
+        this->refreshUI();
+        this->buildOptions();
+        return true;
+    }
+    void refreshUI() {
+        ccColor3B pri = g_priColors[g_priIdx];
+        ccColor3B sec = g_secColors[g_secIdx];
+
+        m_winBg->setColor(pri);
+        m_sideBg->setColor({(GLubyte)std::max(0, pri.r - 8), (GLubyte)std::max(0, pri.g - 10), (GLubyte)std::max(0, pri.b - 14)});
+        m_headBg->setColor({(GLubyte)std::max(0, pri.r - 10), (GLubyte)std::max(0, pri.g - 12), (GLubyte)std::max(0, pri.b - 16)});
+        m_status->setColor(sec);
+
+        bool bOn = getOpt("cfg_borders");
+        m_bTop->setVisible(bOn); m_bBot->setVisible(bOn); m_bLeft->setVisible(bOn); m_bRight->setVisible(bOn);
+        m_bTop->setColor(sec); m_bBot->setColor(sec); m_bLeft->setColor(sec); m_bRight->setColor(sec);
+
+        const char* lNames[4] = {"ES", "EN", "PT", "FR"};
+        m_status->setString(fmt::format("Speed: {:.1f}x | {}", g_speedVal, lNames[(int)g_lang]).c_str());
+
+        m_tabNode->removeAllChildren();
+        auto tMenu = CCMenu::create();
+        tMenu->setPosition({0.f, 0.f});
+        tMenu->setTouchPriority(-605);
+        m_tabNode->addChild(tMenu);
+
+        const char* ids[5] = {"universal", "nivel", "jugador", "editor", "config"};
+        const char* lbls[5][4] = {
+            {"Universal", "Universal", "Universal", "Universel"},
+            {"Nivel", "Level", "Nivel", "Niveau"},
+            {"Jugador", "Player", "Jogador", "Joueur"},
+            {"Editor", "Editor", "Editor", "Editeur"},
+            {"Config", "Settings", "Config", "Config"}
+        };
+
+        auto ws = CCDirector::sharedDirector()->getWinSize();
+        float h = std::min(270.f, ws.height - 24.f);
+        float startY = h - 50.f;
+
+        for (int i = 0; i < 5; ++i) {
+            bool act = (m_tab == ids[i] && m_query.empty());
+            auto box = CCLayerColor::create(act ? ccColor4B{sec.r, sec.g, sec.b, 55} : ccColor4B{255, 255, 255, 16}, 110.f, 27.f);
+            if (act) {
+                auto bar = CCLayerColor::create({sec.r, sec.g, sec.b, 255}, 3.f, 27.f);
+                box->addChild(bar);
+            }
+            auto l = CCLabelBMFont::create(lbls[i][(int)g_lang], "bigFont.fnt");
+            l->setScale(0.37f);
+            l->setColor(act ? ccColor3B{255, 255, 255} : ccColor3B{195, 205, 220});
+            l->setAnchorPoint({0.f, 0.5f});
+            l->setPosition({10.f, 13.5f});
+            box->addChild(l);
+
+            auto btn = CCMenuItemSpriteExtra::create(box, this, menu_selector(BMenuModal::onTab));
+            btn->setID(ids[i]);
+            btn->setPosition({62.f, startY - (i * 33.f)});
+            tMenu->addChild(btn);
+        }
+    }
+
+    void onTab(CCObject* s) {
+        m_tab = static_cast<CCMenuItemSpriteExtra*>(s)->getID();
+        m_query = "";
+        if (m_search) m_search->setString("");
+        m_scrollY = 0.f;
+        this->refreshUI();
+        this->buildOptions();
+    }
+    void buildOptions() {
+        m_optNode->removeAllChildren();
+        auto menu = CCMenu::create();
+        menu->setPosition({0.f, 0.f});
+        menu->setTouchPriority(-604);
+        m_optNode->addChild(menu);
+
+        float cw = m_optNode->getContentSize().width;
+        float ch = m_optNode->getContentSize().height;
+        int li = (int)g_lang;
+        ccColor3B sec = g_secColors[g_secIdx];
+
+        std::string qLow = m_query;
+        std::transform(qLow.begin(), qLow.end(), qLow.begin(), ::tolower);
+
+        std::vector<MenuOption> list;
+        for (const auto& o : g_options) {
+            if (!qLow.empty()) {
+                std::string nLow = o.names[li];
+                std::transform(nLow.begin(), nLow.end(), nLow.begin(), ::tolower);
+                if (nLow.find(qLow) != std::string::npos) list.push_back(o);
+            } else if (o.category == m_tab) {
+                list.push_back(o);
+            }
+        }
+
+        float rowH = 28.f;
+        m_maxScroll = std::max(0.f, (list.size() * rowH) - ch + 10.f);
+        m_scrollY = std::clamp(m_scrollY, 0.f, m_maxScroll);
+
+        for (size_t i = 0; i < list.size(); ++i) {
+            const auto& o = list[i];
+            float ry = ch - 18.f - (i * rowH) + m_scrollY;
+
+            auto bg = CCLayerColor::create({255, 255, 255, (GLubyte)(i % 2 == 0 ? 12 : 6)}, cw - 6.f, rowH - 3.f);
+            bg->setPosition({3.f, ry - 12.f});
+            m_optNode->addChild(bg);
+
+            auto lbl = CCLabelBMFont::create(o.names[li].c_str(), "bigFont.fnt");
+            lbl->setScale(getOpt("cfg_compact") ? 0.30f : 0.34f);
+            lbl->setAnchorPoint({0.f, 0.5f});
+            lbl->setPosition({8.f, ry});
+            lbl->setColor(o.isCheatRed ? ccColor3B{255, 70, 70} : ccColor3B{255, 255, 255});
+            m_optNode->addChild(lbl);
+
+            if (o.category == "config" && (o.id == "cfg_pri" || o.id == "cfg_sec" || o.id == "cfg_lang" ||
+                o.id == "cfg_ball_up" || o.id == "cfg_ball_dn" || o.id == "cfg_spd_up" ||
+                o.id == "cfg_spd_dn" || o.id == "cfg_spd_rst" || o.id == "cfg_reset")) {
+                auto box = CCLayerColor::create({sec.r, sec.g, sec.b, 200}, 44.f, 18.f);
+                auto ok = CCLabelBMFont::create("OK", "bigFont.fnt");
+                ok->setScale(0.32f);
+                ok->setColor({10, 15, 25});
+                ok->setPosition({22.f, 9.f});
+                box->addChild(ok);
+
+                auto btn = CCMenuItemSpriteExtra::create(box, this, menu_selector(BMenuModal::onAction));
+                btn->setID(o.id);
+                btn->setPosition({cw - 30.f, ry});
+                menu->addChild(btn);
+            } else {
+                auto tog = CCMenuItemToggler::createWithStandardSprites(this, menu_selector(BMenuModal::onToggle), 0.58f);
+                tog->setID(o.id);
+                tog->toggle(getOpt(o.id));
+                tog->setPosition({cw - 22.f, ry});
+                menu->addChild(tog);
+            }
+        }
+    }
+    void onToggle(CCObject* s) {
+        auto t = static_cast<CCMenuItemToggler*>(s);
+        std::string id = t->getID();
+        setOpt(id, !t->isToggled());
+        if (getOpt("cfg_sound")) FMODAudioEngine::sharedEngine()->playEffect("crystal01.ogg");
+        if (id == "cfg_borders" || id == "cfg_compact") { this->refreshUI(); this->buildOptions(); }
+    }
+
+    void onAction(CCObject* s) {
+        std::string id = static_cast<CCMenuItemSpriteExtra*>(s)->getID();
+        if (id == "cfg_pri") g_priIdx = (g_priIdx + 1) % g_priColors.size();
+        else if (id == "cfg_sec") g_secIdx = (g_secIdx + 1) % g_secColors.size();
+        else if (id == "cfg_lang") g_lang = (MenuLang)(((int)g_lang + 1) % 4);
+        else if (id == "cfg_ball_up") g_ballScale = std::min(1.8f, g_ballScale + 0.15f);
+        else if (id == "cfg_ball_dn") g_ballScale = std::max(0.5f, g_ballScale - 0.15f);
+        else if (id == "cfg_spd_up") g_speedVal = std::min(3.0f, g_speedVal + 0.1f);
+        else if (id == "cfg_spd_dn") g_speedVal = std::max(0.1f, g_speedVal - 0.1f);
+        else if (id == "cfg_spd_rst") g_speedVal = 1.0f;
+        else if (id == "cfg_reset") { g_states.clear(); g_speedVal = 1.0f; g_ballScale = 1.0f; g_priIdx = 0; g_secIdx = 0; }
+
+        if (getOpt("cfg_sound")) FMODAudioEngine::sharedEngine()->playEffect("crystal01.ogg");
+        this->refreshUI();
+        this->buildOptions();
+    }
+
+    bool ccTouchBegan(CCTouch* t, CCEvent*) override { m_lastY = t->getLocation().y; return true; }
+    void ccTouchMoved(CCTouch* t, CCEvent*) override {
+        if (m_maxScroll <= 0.f) return;
+        float cy = t->getLocation().y;
+        m_scrollY = std::clamp(m_scrollY + (cy - m_lastY), 0.f, m_maxScroll);
+        m_lastY = cy;
+        this->buildOptions();
+    }
+    void onClose(CCObject*) { this->removeFromParentAndCleanup(true); }
+    void onExit() override { CCDirector::sharedDirector()->getTouchDispatcher()->removeDelegate(this); CCLayerColor::onExit(); }
+
+public:
+    static BMenuModal* create() {
+        auto r = new BMenuModal();
+        if (r && r->init()) { r->autorelease(); return r; }
+        CC_SAFE_DELETE(r); return nullptr;
+    }
+};
